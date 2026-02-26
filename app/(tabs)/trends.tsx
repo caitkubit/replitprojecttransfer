@@ -12,9 +12,8 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import Svg, { Path, Line, Circle, Text as SvgText, Defs, LinearGradient, Stop, Rect } from "react-native-svg";
+import Svg, { Path, Line, Circle, Text as SvgText, Defs, LinearGradient, Stop } from "react-native-svg";
 import * as Print from "expo-print";
-import * as Sharing from "expo-sharing";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { useReadings, getBPCategory, getCategoryLabel, Reading } from "@/context/readings";
@@ -227,15 +226,11 @@ export default function TrendsScreen() {
     setShowExportModal(false);
     try {
       const html = generatePdfHtml(exportReadings, info.label);
-      const { uri } = await Print.printToFileAsync({ html });
-      const canShare = await Sharing.isAvailableAsync();
-      if (canShare) {
-        await Sharing.shareAsync(uri, { mimeType: "application/pdf", dialogTitle: "Share BP Report" });
-      } else {
-        Alert.alert("PDF Created", `Saved to: ${uri}`);
+      await Print.printAsync({ html });
+    } catch (e: any) {
+      if (e?.message !== "Printing did not complete") {
+        Alert.alert("Export Failed", "Could not generate the report. Please try again.");
       }
-    } catch (e) {
-      Alert.alert("Export Failed", "Could not generate PDF. Please try again.");
     } finally {
       setExporting(false);
     }
