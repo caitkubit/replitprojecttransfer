@@ -137,6 +137,7 @@ export default function LogScreen() {
     setSystolic("");
     setDiastolic("");
     setPulse("");
+    setSelectedDate(new Date());
     setSaving(false);
   }, [canSave, systolic, diastolic, pulse, selectedDate, addReading, scale]);
 
@@ -160,7 +161,7 @@ export default function LogScreen() {
   return (
     <ScrollView
       style={[styles.container, { paddingTop: topPad }]}
-      contentContainerStyle={[styles.content, { paddingBottom: botPad + 120 }]}
+      contentContainerStyle={[styles.content, { paddingBottom: botPad + 120, flexGrow: 1, justifyContent: "center" }]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
@@ -298,7 +299,7 @@ export default function LogScreen() {
       {readings.length > 0 && (
         <View style={styles.recentSection}>
           <Text style={styles.sectionTitle}>Recent</Text>
-          {readings.slice(0, 10).map((r) => (
+          {readings.slice(0, 1).map((r) => (
             <ReadingRow key={r.id} reading={r} onDelete={() => handleDelete(r.id)} />
           ))}
         </View>
