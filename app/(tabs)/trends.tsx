@@ -258,10 +258,12 @@ export default function TrendsScreen() {
       const { uri } = await Print.printToFileAsync({ html });
 
       // Rename to a readable filename: "BP Tracker Report MM-DD-YY.pdf"
+      // toLocaleDateString pulls the date from the user's device clock and
+      // timezone, so it is always correct regardless of where they live.
       const now = new Date();
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      const dd = String(now.getDate()).padStart(2, "0");
-      const yy = String(now.getFullYear()).slice(2);
+      const [mm, dd, yy] = now
+        .toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "2-digit" })
+        .split("/");
       const fileName = `BP Tracker Report ${mm}-${dd}-${yy}.pdf`;
       const destUri = `${FileSystem.documentDirectory}${fileName}`;
       try {
