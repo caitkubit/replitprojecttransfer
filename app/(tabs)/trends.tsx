@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path, Line, Circle, Text as SvgText, Defs, LinearGradient, Stop } from "react-native-svg";
 import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { useReadings, getBPCategory, getCategoryLabel, Reading } from "@/context/readings";
@@ -222,13 +223,30 @@ export default function TrendsScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const info = RANGES.find((r) => r.key === exportRange)!;
     const exportReadings = getReadingsForRange(info.days);
-    setExporting(true);
+
+    // Close the modal first and wait for its dismiss animation to fully finish
+    // before triggering anything else — otherwise iOS can block the share sheet
     setShowExportModal(false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+
+    setExporting(true);
     try {
       const html = generatePdfHtml(exportReadings, info.label);
-      await Print.printAsync({ html });
+      const { uri } = await Print.printToFileAsync({ html });
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(uri, {
+          UTI: "com.adobe.pdf",       // iOS: tells the share sheet this is a PDF
+          mimeType: "application/pdf", // Android fallback
+        });
+      } else {
+        Alert.alert("PDF Saved", `Report saved to:\n${uri}`);
+      }
     } catch (e: any) {
-      if (e?.message !== "Printing did not complete") {
+      const msg: string = e?.message ?? "";
+      // Ignore the user simply cancelling the share sheet
+      if (!msg.toLowerCase().includes("cancel")) {
+        console.error("PDF export error:", e);
         Alert.alert("Export Failed", "Could not generate the report. Please try again.");
       }
     } finally {
