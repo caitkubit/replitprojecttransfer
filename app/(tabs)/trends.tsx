@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import {
   View,
   Text,
@@ -9,15 +9,21 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  TextInput,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path, Line, Circle, Text as SvgText, Defs, LinearGradient, Stop } from "react-native-svg";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
+import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Colors from "@/constants/colors";
 import { useReadings, getBPCategory, getCategoryLabel, Reading } from "@/context/readings";
+
+const NAME_KEY_FIRST = "@bp_first_name";
+const NAME_KEY_LAST = "@bp_last_name";
 
 type TimeRange = "week" | "month" | "6months" | "year";
 
@@ -141,7 +147,7 @@ function LineChart({ readings, days }: { readings: Reading[]; days: number }) {
   );
 }
 
-function generatePdfHtml(readings: Reading[], rangeLabel: string): string {
+function generatePdfHtml(readings: Reading[], rangeLabel: string, userName?: string): string {
   const rows = [...readings]
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     .map((r) => {
@@ -161,6 +167,7 @@ function generatePdfHtml(readings: Reading[], rangeLabel: string): string {
     .join("");
 
   const generated = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  const title = userName ? `${userName}'s BP Tracker Report` : "BP Tracker Report";
 
   return `<!DOCTYPE html>
 <html>
@@ -180,7 +187,7 @@ function generatePdfHtml(readings: Reading[], rangeLabel: string): string {
 </style>
 </head>
 <body>
-  <h1>BP Tracker Report</h1>
+  <h1>${title}</h1>
   <p class="subtitle">Time range: ${rangeLabel} &nbsp;&bull;&nbsp; ${readings.length} reading${readings.length !== 1 ? "s" : ""} &nbsp;&bull;&nbsp; Generated ${generated}</p>
   <table>
     <thead>
@@ -206,6 +213,15 @@ export default function TrendsScreen() {
   const [exporting, setExporting] = useState(false);
   const [exportRange, setExportRange] = useState<TimeRange>("month");
   const [showExportModal, setShowExportModal] = useState(false);
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+
+  useEffect(() => {
+    AsyncStorage.multiGet([NAME_KEY_FIRST, NAME_KEY_LAST]).then((pairs) => {
+      if (pairs[0][1]) setFirstName(pairs[0][1]);
+      if (pairs[1][1]) setLastName(pairs[1][1]);
+    });
+  }, []);
 
   const rangeInfo = RANGES.find((r) => r.key === range)!;
   const readings = useMemo(() => getReadingsForRange(rangeInfo.days), [getReadingsForRange, range, rangeInfo.days]);
@@ -223,6 +239,13 @@ export default function TrendsScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const info = RANGES.find((r) => r.key === exportRange)!;
     const exportReadings = getReadingsForRange(info.days);
+    const fullName = [firstName.trim(), lastName.trim()].filter(Boolean).join(" ");
+
+    // Persist the name for next time
+    await AsyncStorage.multiSet([
+      [NAME_KEY_FIRST, firstName.trim()],
+      [NAME_KEY_LAST, lastName.trim()],
+    ]);
 
     // Close the modal first and wait for its dismiss animation to fully finish
     // before triggering anything else — otherwise iOS can block the share sheet
@@ -231,20 +254,35 @@ export default function TrendsScreen() {
 
     setExporting(true);
     try {
-      const html = generatePdfHtml(exportReadings, info.label);
+      const html = generatePdfHtml(exportReadings, info.label, fullName || undefined);
       const { uri } = await Print.printToFileAsync({ html });
+
+      // Rename to a readable filename: "BP Tracker Report MM-DD-YY.pdf"
+      const now = new Date();
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      const yy = String(now.getFullYear()).slice(2);
+      const fileName = `BP Tracker Report ${mm}-${dd}-${yy}.pdf`;
+      const destUri = `${FileSystem.documentDirectory}${fileName}`;
+      try {
+        await FileSystem.deleteAsync(destUri, { idempotent: true });
+        await FileSystem.moveAsync({ from: uri, to: destUri });
+      } catch {
+        // If rename fails, fall back to the original temp URI
+      }
+      const shareUri = (await FileSystem.getInfoAsync(destUri)).exists ? destUri : uri;
+
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
-        await Sharing.shareAsync(uri, {
-          UTI: "com.adobe.pdf",       // iOS: tells the share sheet this is a PDF
-          mimeType: "application/pdf", // Android fallback
+        await Sharing.shareAsync(shareUri, {
+          UTI: "com.adobe.pdf",
+          mimeType: "application/pdf",
         });
       } else {
-        Alert.alert("PDF Saved", `Report saved to:\n${uri}`);
+        Alert.alert("PDF Saved", `Report saved to:\n${shareUri}`);
       }
     } catch (e: any) {
       const msg: string = e?.message ?? "";
-      // Ignore the user simply cancelling the share sheet
       if (!msg.toLowerCase().includes("cancel")) {
         console.error("PDF export error:", e);
         Alert.alert("Export Failed", "Could not generate the report. Please try again.");
@@ -252,7 +290,7 @@ export default function TrendsScreen() {
     } finally {
       setExporting(false);
     }
-  }, [exportRange, getReadingsForRange]);
+  }, [exportRange, getReadingsForRange, firstName, lastName]);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
   const botPad = Platform.OS === "web" ? 34 : 0;
@@ -382,6 +420,27 @@ export default function TrendsScreen() {
           <View style={styles.modalSheet}>
             <View style={styles.modalHandle} />
             <Text style={styles.modalTitle}>Export PDF Report</Text>
+            <Text style={styles.modalSub}>Your name will appear in the report title</Text>
+            <View style={styles.nameRow}>
+              <TextInput
+                style={styles.nameInput}
+                value={firstName}
+                onChangeText={setFirstName}
+                placeholder="First name"
+                placeholderTextColor={Colors.textTertiary}
+                autoCapitalize="words"
+                returnKeyType="next"
+              />
+              <TextInput
+                style={styles.nameInput}
+                value={lastName}
+                onChangeText={setLastName}
+                placeholder="Last name"
+                placeholderTextColor={Colors.textTertiary}
+                autoCapitalize="words"
+                returnKeyType="done"
+              />
+            </View>
             <Text style={styles.modalSub}>Select the time range to export</Text>
             <View style={styles.exportRanges}>
               {RANGES.map((r) => (
@@ -657,6 +716,22 @@ const styles = StyleSheet.create({
     color: Colors.textTertiary,
     textAlign: "center",
     marginTop: -6,
+  },
+  nameRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  nameInput: {
+    flex: 1,
+    backgroundColor: Colors.background,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    fontFamily: "Rubik_400Regular",
+    color: Colors.textPrimary,
   },
   exportRanges: {
     gap: 8,
